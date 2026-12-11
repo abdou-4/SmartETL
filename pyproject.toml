@@ -1,0 +1,53 @@
+[project]
+name = "smartetl"
+version = "0.1.0"
+description = "SmartETL - a local-first ETL application: CLI and Streamlit interfaces over one engine, multiple source and destination connectors, configurable transforms, deterministic data profiling and quality checks, batch/incremental processing, and optional human-reviewed AI assistance (Gemini, Groq, OpenRouter)"
+readme = "README.md"
+license = "GPL-3.0-only"
+license-files = ["LICENSE"]
+authors = [
+    { name = "abdou-4", email = "bouali.abdelillah05@gmail.com" }
+]
+requires-python = ">=3.13"
+dependencies = [
+    "pandas>=2.0,<3.0",
+    "SQLAlchemy>=2.0,<3.0",
+    "PyYAML>=6.0,<7.0",
+    "PyMySQL>=1.1,<2.0",
+    "pymongo>=4.20.2,<5.0",       # MongoDB source connector (official PyMongo driver)
+    "dnspython>=2.9.2,<3.0",      # DNS SRV support for mongodb+srv:// URIs
+    "psycopg2-binary>=2.9,<3.0",
+    "streamlit>=1.40,<2.0",
+    "python-dotenv>=1.0,<2.0",
+    # Phase 3.2 source connectors:
+    "openpyxl>=3.1,<4.0",   # Excel (.xlsx/.xlsm) source connector
+    "pyarrow>=14,<27",      # Parquet source connector (pandas engine)
+    # Phase 3.3 destination connectors:
+    "duckdb>=1.0,<3.0",     # DuckDB destination (local analytical file DB);
+    # used through its native Python API: it supports
+    # transactions and schemas out of the box, while
+    # the SQLAlchemy duckdb dialect is fragile across
+    # duckdb/SQLAlchemy version combinations
+    # Phase 3.3 Pipeline Configuration page: round-trip YAML so saving through
+    # the interface preserves the comments of config.yaml (justified because
+    # the configuration file is heavily commented and edited repeatedly).
+    "ruamel.yaml>=0.18,<0.19",
+    # Phase 4.0 AI provider integration (three supported API providers):
+    "google-genai>=1.0,<2.0",   # official Google Gen AI SDK (Gemini adapter)
+    "groq>=0.20,<1.0",          # official Groq SDK (chat completions)
+    "openai>=1.60,<3.0",        # OpenAI-compatible client, used for the
+                                # OpenRouter adapter (base_url override) -
+                                # no duplicate HTTP client introduced
+    "pydantic>=2.0,<3.0",       # local structured-response validation
+    "jsonschema>=4.20",         # JSON-Schema dict validation (already a
+                                # transitive dependency via altair/streamlit)
+]
+
+[dependency-groups]
+dev = [
+    "pytest>=8.0,<10.0",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra"

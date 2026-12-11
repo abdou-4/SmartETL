@@ -1,0 +1,21 @@
+# Dark theme for the SmartETL visual interface.
+# `uv run streamlit run app.py` picks this file up automatically.
+#
+# Palette: one restrained accent (blue), green for successful operations,
+# red for errors, muted greys for inactive stages. The CSS in ui/theme.py
+# defines the same colors as CSS variables (--etl-*) so cards, status chips
+# and the data-flow strip stay in tune with this theme.
+
+[theme]
+base = "dark"
+primaryColor = "#5C9DFF"              # the single accent color
+backgroundColor = "#0E1117"           # page background
+secondaryBackgroundColor = "#131822"  # cards, inputs (same as --etl-surface)
+textColor = "#E8EDF4"                 # clear text contrast
+borderColor = "#222A3A"               # subtle, consistent borders (same as --etl-border)
+baseRadius = "medium"                 # softer corners on widgets
+font = "sans serif"
+
+[theme.sidebar]
+backgroundColor = "#0B0E14"
+secondaryBackgroundColor = "#131822"

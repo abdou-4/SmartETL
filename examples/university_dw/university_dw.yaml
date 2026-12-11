@@ -1,0 +1,445 @@
+# ===========================================================================
+# SmartETL Multi-Flow example - University Data Warehouse (TP 5)
+#
+# Loads the four departmental source systems of the TP into the PostgreSQL
+# STAGING zone (schema "staging") of the warehouse database dw_universite.
+# The dimensions and fact tables of schema "dw" are then populated by the
+# explicit SQL scripts in sql/ - SmartETL never executes SQL on its own and
+# never generates surrogate keys (see the example README).
+#
+# Flow inventory (16 flows; the staging zone keeps ONE TABLE PER
+# DEPARTMENT - the engine never lets two flows write the same table, and
+# per-department tables keep each flow's refresh isolated and auditable;
+# sql/01_create_staging.sql unions them into staging.v_*_brut views):
+#   students_informatique    MySQL  etudiants              -> staging.etudiants_brut_informatique
+#   notes_informatique       MySQL  notes                  -> staging.notes_brut_informatique
+#   enseignants_informatique MySQL  enseignants            -> staging.enseignants_brut_informatique
+#   modules_informatique     MySQL  modules                -> staging.modules_brut_informatique
+#   students_mathematiques   CSV    etudiants_math.csv     -> staging.etudiants_brut_mathematiques
+#   notes_mathematiques      CSV    notes_math.csv         -> staging.notes_brut_mathematiques
+#   enseignants_mathematiques CSV   enseignants_math.csv   -> staging.enseignants_brut_mathematiques
+#   modules_mathematiques    CSV    modules_math.csv       -> staging.modules_brut_mathematiques
+#   students_economie        Excel  sheet Etudiants        -> staging.etudiants_brut_economie
+#   notes_economie           Excel  sheet Notes            -> staging.notes_brut_economie
+#   enseignants_economie     Excel  sheet Enseignants      -> staging.enseignants_brut_economie
+#   modules_economie         Excel  sheet Modules          -> staging.modules_brut_economie
+#   students_geniecivil      MongoDB evaluations (identity projection) -> staging.etudiants_brut_geniecivil
+#   notes_geniecivil         MongoDB evaluations (notes projection)   -> staging.notes_brut_geniecivil
+#   enseignants_geniecivil   MongoDB enseignants_modules (teachers only) -> staging.enseignants_brut_geniecivil
+#   absences                 CSV    absences.csv           -> staging.absences_brut
+#
+# Environment variables (placeholders - real values live in the project .env):
+#   UNIV_MYSQL_DSN      e.g. mysql+pymysql://user:***@localhost:3306/src_informatique
+#   UNIV_MONGO_URI      e.g. mongodb://localhost:27017
+#   UNIV_POSTGRES_DSN   e.g. postgresql+psycopg2://user:***@localhost:5432/dw_universite
+# ===========================================================================
+
+pipeline:
+  name: "university_dw"
+
+  # Phase D note: the deterministic quality rules stay PROJECT-LEVEL - the
+  # current Multi-Flow model has no per-flow quality section (a flow only
+  # accepts name, sources, transforms, target/targets and execution). The
+  # rules below are therefore judged against EVERY flow selected with
+  # `quality-check --flow`; whole-row duplicate detection needs no column
+  # names, so it applies to all flows. Business-key uniqueness per staging
+  # table is enforced by the SQL scripts (02/03/04), not here.
+  quality:
+    execution_mode: "report_only"
+    checks:
+      - name: "no_fully_duplicated_staging_rows"
+        type: "duplicate_rows"
+        severity: "warning"
+
+  flows:
+    # =====================================================================
+    # Département Informatique - MySQL source (src_informatique)
+    # =====================================================================
+
+    - name: "students_informatique"
+      sources:
+        - name: "etudiants_informatique"
+          type: "mysql"
+          dsn: "${UNIV_MYSQL_DSN}"
+          # Explicit columns only (SELECT * is rejected by the engine).
+          # date_naissance is cast to CHAR so the staging zone keeps the
+          # raw textual form, exactly like the TP staging table does.
+          query: >-
+            SELECT matricule, nom, prenom, CAST(date_naissance AS CHAR)
+            AS date_naissance, departement FROM etudiants
+          # Phase A string_columns: business keys stay text. matricule is
+          # VARCHAR in MySQL, so the zeros of INF001 are safe there; the
+          # declaration makes the contract explicit and guards the load.
+          string_columns: ["matricule"]
+      transforms:
+        - step: "add_column"
+          name: "source_systeme"
+          value: "mysql_informatique"
+      target:
+        type: "postgres"
+        dsn: "${UNIV_POSTGRES_DSN}"
+        schema: "staging"
+        table: "etudiants_brut_informatique"
+        # TP 1.1: the staging zone is TEMPORARY - a full snapshot per run.
+        # refresh is one transaction (delete + insert, rollback on error),
+        # so re-running a flow never duplicates staging rows.
+        mode: "refresh"
+
+    - name: "notes_informatique"
+      sources:
+        - name: "notes_informatique"
+          type: "mysql"
+          dsn: "${UNIV_MYSQL_DSN}"
+          query: >-
+            SELECT id_note, matricule, code_module, annee_universitaire,
+            semestre, note, session FROM notes
+          # id_note is INT in the source system. Reading it as text is
+          # lossless for the values it holds; identifiers that an upstream
+          # system stored NUMERICALLY (e.g. 001 became 1) cannot have their
+          # zeros recovered by any ETL - see the README, "Business keys".
+          string_columns: ["id_note", "matricule", "code_module"]
+      transforms:
+        - step: "add_column"
+          name: "source_systeme"
+          value: "mysql_informatique"
+        # The department is flow-level knowledge (each source system of the
+        # TP belongs to ONE department); staging keeps it so the SQL can
+        # resolve the composite module key (departement, code_module).
+        - step: "add_column"
+          name: "departement"
+          value: "Informatique"
+      target:
+        type: "postgres"
+        dsn: "${UNIV_POSTGRES_DSN}"
+        schema: "staging"
+        table: "notes_brut_informatique"
+        mode: "refresh"
+
+    - name: "enseignants_informatique"
+      sources:
+        - name: "enseignants_informatique"
+          type: "mysql"
+          dsn: "${UNIV_MYSQL_DSN}"
+          query: >-
+            SELECT code_enseignant, nom, prenom, grade, departement
+            FROM enseignants
+          string_columns: ["code_enseignant"]
+      transforms:
+        - step: "add_column"
+          name: "source_systeme"
+          value: "mysql_informatique"
+      target:
+        type: "postgres"
+        dsn: "${UNIV_POSTGRES_DSN}"
+        schema: "staging"
+        table: "enseignants_brut_informatique"
+        mode: "refresh"
+
+    - name: "modules_informatique"
+      sources:
+        - name: "modules_informatique"
+          type: "mysql"
+          dsn: "${UNIV_MYSQL_DSN}"
+          query: >-
+            SELECT code_module, libelle_module, semestre, coefficient,
+            credits, code_enseignant FROM modules
+          string_columns: ["code_module", "code_enseignant"]
+      transforms:
+        - step: "add_column"
+          name: "source_systeme"
+          value: "mysql_informatique"
+        # TP 3.3 "À compléter": a module belongs to its department. The
+        # MySQL modules table carries no departement column - the flow adds
+        # the department of its own source system.
+        - step: "add_column"
+          name: "departement"
+          value: "Informatique"
+      target:
+        type: "postgres"
+        dsn: "${UNIV_POSTGRES_DSN}"
+        schema: "staging"
+        table: "modules_brut_informatique"
+        mode: "refresh"
+
+    # =====================================================================
+    # Département Mathématiques - CSV sources (UTF-8, comma separator)
+    # =====================================================================
+
+    - name: "students_mathematiques"
+      sources:
+        - name: "etudiants_mathematiques"
+          type: "csv"
+          path: "data/etudiants_math.csv"
+          separator: ","
+          # CSV values like MAT001 keep their text form; the explicit
+          # declaration protects against future numeric-looking matricules
+          # (a bare 001 would otherwise be parsed as the number 1).
+          string_columns: ["matricule"]
+      transforms:
+        - step: "add_column"
+          name: "source_systeme"
+          value: "csv_mathematiques"
+      target:
+        type: "postgres"
+        dsn: "${UNIV_POSTGRES_DSN}"
+        schema: "staging"
+        table: "etudiants_brut_mathematiques"
+        mode: "refresh"
+
+    - name: "notes_mathematiques"
+      sources:
+        - name: "notes_mathematiques"
+          type: "csv"
+          path: "data/notes_math.csv"
+          separator: ","
+          string_columns: ["id_note", "matricule", "code_module"]
+      transforms:
+        - step: "add_column"
+          name: "source_systeme"
+          value: "csv_mathematiques"
+        - step: "add_column"
+          name: "departement"
+          value: "Mathematiques"
+      target:
+        type: "postgres"
+        dsn: "${UNIV_POSTGRES_DSN}"
+        schema: "staging"
+        table: "notes_brut_mathematiques"
+        mode: "refresh"
+
+    - name: "enseignants_mathematiques"
+      sources:
+        - name: "enseignants_mathematiques"
+          type: "csv"
+          path: "data/enseignants_math.csv"
+          separator: ","
+          string_columns: ["code_enseignant"]
+      transforms:
+        - step: "add_column"
+          name: "source_systeme"
+          value: "csv_mathematiques"
+      target:
+        type: "postgres"
+        dsn: "${UNIV_POSTGRES_DSN}"
+        schema: "staging"
+        table: "enseignants_brut_mathematiques"
+        mode: "refresh"
+
+    - name: "modules_mathematiques"
+      sources:
+        - name: "modules_mathematiques"
+          type: "csv"
+          path: "data/modules_math.csv"
+          separator: ","
+          string_columns: ["code_module", "code_enseignant"]
+      transforms:
+        - step: "add_column"
+          name: "source_systeme"
+          value: "csv_mathematiques"
+        - step: "add_column"
+          name: "departement"
+          value: "Mathematiques"
+      target:
+        type: "postgres"
+        dsn: "${UNIV_POSTGRES_DSN}"
+        schema: "staging"
+        table: "modules_brut_mathematiques"
+        mode: "refresh"
+
+    # =====================================================================
+    # Département Économie - Excel workbook economie.xlsx (four sheets)
+    # =====================================================================
+
+    - name: "students_economie"
+      sources:
+        - name: "etudiants_economie"
+          type: "excel"
+          path: "data/economie.xlsx"
+          sheet_name: "Etudiants"
+          # Excel cells must be stored as TEXT for exact preservation: a
+          # cell that holds the NUMBER 1 but only DISPLAYS 001 arrives as 1
+          # (see the connector documentation and the README).
+          string_columns: ["matricule"]
+      transforms:
+        - step: "add_column"
+          name: "source_systeme"
+          value: "excel_economie"
+      target:
+        type: "postgres"
+        dsn: "${UNIV_POSTGRES_DSN}"
+        schema: "staging"
+        table: "etudiants_brut_economie"
+        mode: "refresh"
+
+    - name: "notes_economie"
+      sources:
+        - name: "notes_economie"
+          type: "excel"
+          path: "data/economie.xlsx"
+          sheet_name: "Notes"
+          string_columns: ["id_note", "matricule", "code_module"]
+      transforms:
+        - step: "add_column"
+          name: "source_systeme"
+          value: "excel_economie"
+        - step: "add_column"
+          name: "departement"
+          value: "Economie"
+      target:
+        type: "postgres"
+        dsn: "${UNIV_POSTGRES_DSN}"
+        schema: "staging"
+        table: "notes_brut_economie"
+        mode: "refresh"
+
+    - name: "enseignants_economie"
+      sources:
+        - name: "enseignants_economie"
+          type: "excel"
+          path: "data/economie.xlsx"
+          sheet_name: "Enseignants"
+          string_columns: ["code_enseignant"]
+      transforms:
+        - step: "add_column"
+          name: "source_systeme"
+          value: "excel_economie"
+      target:
+        type: "postgres"
+        dsn: "${UNIV_POSTGRES_DSN}"
+        schema: "staging"
+        table: "enseignants_brut_economie"
+        mode: "refresh"
+
+    - name: "modules_economie"
+      sources:
+        - name: "modules_economie"
+          type: "excel"
+          path: "data/economie.xlsx"
+          sheet_name: "Modules"
+          string_columns: ["code_module", "code_enseignant"]
+      transforms:
+        - step: "add_column"
+          name: "source_systeme"
+          value: "excel_economie"
+        - step: "add_column"
+          name: "departement"
+          value: "Economie"
+      target:
+        type: "postgres"
+        dsn: "${UNIV_POSTGRES_DSN}"
+        schema: "staging"
+        table: "modules_brut_economie"
+        mode: "refresh"
+
+    # =====================================================================
+    # Département Génie civil - MongoDB (src_geniecivil)
+    # =====================================================================
+
+    - name: "students_geniecivil"
+      sources:
+        - name: "evaluations_geniecivil_etudiants"
+          type: "mongodb"
+          uri: "${UNIV_MONGO_URI}"
+          database: "src_geniecivil"
+          collection: "evaluations"
+          # One collection feeds TWO staging tables. This flow keeps only
+          # the student-identity fields; the note fields are excluded so
+          # the staging row stays clean (the same document is loaded as a
+          # note by the notes_geniecivil flow).
+          projection:
+            id_evaluation: 0
+            code_module: 0
+            annee_universitaire: 0
+            semestre: 0
+            note: 0
+            session: 0
+          string_columns: ["matricule"]
+      transforms:
+        - step: "add_column"
+          name: "source_systeme"
+          value: "mongodb_genie_civil"
+      target:
+        type: "postgres"
+        dsn: "${UNIV_POSTGRES_DSN}"
+        schema: "staging"
+        table: "etudiants_brut_geniecivil"
+        mode: "refresh"
+
+    - name: "notes_geniecivil"
+      sources:
+        - name: "evaluations_geniecivil_notes"
+          type: "mongodb"
+          uri: "${UNIV_MONGO_URI}"
+          database: "src_geniecivil"
+          collection: "evaluations"
+          # This flow keeps the evaluation/note fields (including the
+          # document's own departement - the GC source carries it natively,
+          # so no add_column is needed here). id_evaluation stays in the
+          # staging column of the same name (traceability, TP identifier).
+          projection:
+            nom: 0
+            prenom: 0
+            date_naissance: 0
+          string_columns: ["id_evaluation", "matricule", "code_module"]
+      transforms:
+        - step: "add_column"
+          name: "source_systeme"
+          value: "mongodb_genie_civil"
+      target:
+        type: "postgres"
+        dsn: "${UNIV_POSTGRES_DSN}"
+        schema: "staging"
+        table: "notes_brut_geniecivil"
+        mode: "refresh"
+
+    - name: "enseignants_geniecivil"
+      sources:
+        - name: "enseignants_geniecivil"
+          type: "mongodb"
+          uri: "${UNIV_MONGO_URI}"
+          database: "src_geniecivil"
+          collection: "enseignants_modules"
+          # Known engine limitation (documented in the README): the nested
+          # "modules" ARRAY of this collection cannot be flattened into one
+          # row per module by the existing connectors/transforms (no
+          # array-explode transformation; MongoDB access is find-only). The
+          # projection therefore EXCLUDES the array here - the teacher rows
+          # stage cleanly. The GC module rows themselves are provided as an
+          # optional, clearly marked manual step:
+          # sql/99_optional_geniecivil_nested_modules.sql
+          projection:
+            modules: 0
+          string_columns: ["code_enseignant"]
+      transforms:
+        - step: "add_column"
+          name: "source_systeme"
+          value: "mongodb_genie_civil"
+      target:
+        type: "postgres"
+        dsn: "${UNIV_POSTGRES_DSN}"
+        schema: "staging"
+        table: "enseignants_brut_geniecivil"
+        mode: "refresh"
+
+    # =====================================================================
+    # Common absences file (TP 2.6) - spans ALL departments; the department
+    # is resolved from the student matricule by the SQL scripts.
+    # =====================================================================
+
+    - name: "absences"
+      sources:
+        - name: "absences_commun"
+          type: "csv"
+          path: "data/absences.csv"
+          separator: ","
+          string_columns: ["matricule", "code_module"]
+      transforms:
+        - step: "add_column"
+          name: "source_systeme"
+          value: "csv_absences"
+      target:
+        type: "postgres"
+        dsn: "${UNIV_POSTGRES_DSN}"
+        schema: "staging"
+        table: "absences_brut"
+        mode: "refresh"

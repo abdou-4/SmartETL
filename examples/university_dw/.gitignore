@@ -1,0 +1,4 @@
+# Generated artifacts of the example (see the README):
+# the Economie workbook is built from the TP sample rows by
+# source_setup/make_economie_excel.py
+data/economie.xlsx

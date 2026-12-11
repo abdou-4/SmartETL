@@ -1,0 +1,129 @@
+# SmartETL - Phase 1 pipeline configuration.
+#
+# Environment variables are written as ${NAME}; they are read from the shell
+# environment or from the project's .env file (created automatically) at
+# runtime. Never put a real password here.
+
+pipeline:
+  name: "integration_clients"
+
+  sources:
+    # ---- Source 1: MySQL (DSN comes from the MYSQL_DSN environment variable) ----
+    - name: "clients_mysql"
+      type: "mysql"
+      dsn: "${MYSQL_DSN}"
+      # Explicit columns only: SELECT * is rejected by the configuration check.
+      query: "SELECT id, nom, email, ville FROM clients"
+
+    # ---- Source 2: CSV file (path is relative to this configuration file) ----
+    - name: "clients_csv"
+      type: "csv"
+      path: "clients.csv"
+      separator: ";"
+
+  # Applied in order, top to bottom.
+  transforms:
+    - step: "select_columns"
+      columns: ["id", "nom", "email", "ville"]
+
+    - step: "rename"
+      mapping:
+        nom: "nom_complet"
+
+    - step: "trim"
+      columns: ["nom_complet", "email", "ville"]
+
+    - step: "lower"
+      columns: ["email"]
+
+    - step: "deduplicate"
+      subset: ["id"]
+
+  target:
+    type: "postgres"
+    dsn: "${POSTGRES_DSN}"
+    table: "dim_clients"
+    mode: "append"
+    # DataFrame column -> PostgreSQL column
+    column_mapping:
+      id: "client_id"
+
+  # ---- Phase 2: optional data-quality rules (read-only) ------------------
+  # Used by `etl.py quality-check` and by the profile reports. They never
+  # modify data and never change how the ETL run behaves. 'column' refers to
+  # the combined raw data (source names); when a transformation renames the
+  # column, 'transformed_column' names the column of the transformed output
+  # (see README section 8.5).
+  quality:
+    # execution_mode: 'report_only' (default) only reports findings;
+    # 'fail_on_error' additionally stops the run BEFORE the destination
+    # load when an error-severity rule fails. Warnings never block.
+    execution_mode: "report_only"
+
+    duplicate_keys:
+      - columns: ["id"]
+        name: "duplicate_client_ids"
+
+    checks:
+      - name: "email_required"
+        type: "not_null"
+        column: "email"
+        severity: "error"
+
+      - name: "valid_email"
+        type: "email_format"
+        column: "email"
+        severity: "warning"
+
+      - name: "unique_client_id"
+        type: "unique"
+        column: "id"
+        severity: "error"
+
+      - name: "clean_client_names"
+        type: "no_whitespace"
+        column: "nom"                    # checked on the raw source data
+        transformed_column: "nom_complet"  # checked after the rename transform
+        severity: "warning"
+
+      # New rule types of the quality engine (all deterministic):
+      - name: "id_in_range"
+        type: "minimum_value"
+        column: "id"
+        minimum: 1
+        severity: "warning"
+
+      - name: "id_is_integer"
+        type: "data_type"
+        column: "id"
+        expected: "integer"
+        severity: "info"
+
+      - name: "no_fully_duplicated_rows"
+        type: "duplicate_rows"
+        severity: "warning"
+
+      # Per-rule stages: 'raw' = single source / combined raw data,
+      # 'combined' = combined raw data only, 'transformed' = transformed
+      # output only, 'all' (default) = everywhere.
+      - name: "city_casing_note"
+        type: "not_null"
+        column: "ville"
+        severity: "info"
+        stage: "transformed"
+ai:
+  enabled: false
+  default_provider: gemini
+  providers:
+    gemini:
+      enabled: true
+      model: gemini-flash-latest
+      api_key_env: GEMINI_API_KEY
+    groq:
+      enabled: false
+      model: ''
+      api_key_env: GROQ_API_KEY
+    openrouter:
+      enabled: false
+      model: ''
+      api_key_env: OPENROUTER_API_KEY

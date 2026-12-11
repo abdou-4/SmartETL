@@ -1,0 +1,5 @@
+id_note,matricule,code_module,annee_universitaire,semestre,note,session
+101,MAT001,ANA01,2024-2025,S1,13.00,Normale
+102,MAT001,ALG02,2024-2025,S1,9.50,Normale
+103,MAT002,ANA01,2024-2025,S1,7.00,Normale
+104,MAT003,ANA01,2024-2025,S1,15.00,Normale

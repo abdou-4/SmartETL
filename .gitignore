@@ -1,0 +1,123 @@
+
+# ==========================================
+# SmartETL - Git Ignore
+# ==========================================
+
+# ---- Python ----
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+
+# ---- Python environments ----
+.venv/
+venv/
+env/
+ENV/
+
+# ---- Python tooling and caches ----
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.pytype/
+.hypothesis/
+.tox/
+.nox/
+.coverage
+.coverage.*
+htmlcov/
+
+# ---- uv ----
+# Keep uv.lock tracked for reproducible environments.
+# Do not ignore uv.lock or pyproject.toml.
+
+# ---- Environment variables and secrets ----
+.env
+.env.*
+!.env.example
+!.env.template
+.envrc
+
+# ---- Streamlit secrets ----
+.streamlit/secrets.toml
+.streamlit/credentials.toml
+
+# Keep .streamlit/config.toml tracked.
+
+# ---- Logs ----
+logs/*
+!logs/.gitkeep
+*.log
+*.log.*
+
+# ---- Runtime state and generated reports ----
+backups/*
+!backups/.gitkeep
+
+state/*
+!state/.gitkeep
+
+reports/*
+!reports/.gitkeep
+
+# ---- Generated output files ----
+outputs/
+artifacts/
+tmp/
+temp/
+
+# Local database and warehouse files
+*.db
+*.sqlite
+*.sqlite3
+*.duckdb
+*.db-wal
+*.db-shm
+
+# ---- Generated data exports ----
+*.tmp
+*.temp
+*.bak
+*.orig
+*.rej
+
+# ---- Archives and generated project packages ----
+*.zip
+*.tar
+*.tar.gz
+
+# ---- Python packaging ----
+build/
+dist/
+*.egg-info/
+.eggs/
+wheelhouse/
+
+# ---- IDEs and editors ----
+.idea/
+.vscode/
+*.swp
+*.swo
+*~
+
+# ---- Operating system ----
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# ---- Generated documentation ----
+site/
+docs/_build/
+
+# ---- Keep important project files ----
+# .env.example
+# .streamlit/config.toml
+# pyproject.toml
+# uv.lock
+# requirements.txt
+# patch_files/
+# tests/
+
+# ---- Internal development artifacts ----
+SmartETL_Phase4_GLM_Handoff/
+*.patch
